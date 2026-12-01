@@ -364,10 +364,16 @@
       <div class="edf"><label>RQE</label><input id="edRqe" type="text"></div>
       <div class="edf full"><label>Razão social (opcional)</label><input id="edRazao" type="text"></div>
       <div class="edf full"><label>Status do contrato <span style="color:var(--muted);font-weight:400">(uso interno)</span></label>
-        <select id="edStatusContrato" onchange="trocarStatusContrato()">
-          <option value="">—</option><option value="Enviado">Enviado</option><option value="Assinado">Assinado</option><option value="Outro">Outro</option>
+        <select id="edStatusContrato">
+          <option value="">—</option>
+          <option>SCP | ASSINADO</option>
+          <option>SCP | ENVIADO</option>
+          <option>SCP | BAIXADO</option>
+          <option>PJ | ASSINADO</option>
+          <option>PJ | ENVIADO</option>
+          <option>PJ | BAIXADO</option>
+          <option>SEM CONTRATO</option>
         </select>
-        <input id="edStatusOutro" type="text" placeholder="Descreva o status" style="margin-top:8px;display:none">
       </div>
       <div class="edf full"><label>Dados bancários</label>
         <div style="display:flex;gap:16px;margin-bottom:8px">
@@ -376,7 +382,7 @@
         </div>
         <div id="boxPix">
           <div class="edgrid">
-            <div class="edf"><label>Tipo de chave</label><input id="edPixTipo" type="text" placeholder="CPF, e-mail, telefone…"></div>
+            <div class="edf"><label>Tipo de chave</label><select id="edPixTipo"><option value="">—</option><option>CPF</option><option>CNPJ</option><option>Telefone</option><option>E-mail</option><option>Chave aleatória</option></select></div>
             <div class="edf"><label>Chave PIX</label><input id="edPixChave" type="text"></div>
           </div>
         </div>
@@ -457,7 +463,7 @@
 <script>
 if(typeof SUPABASE_URL==='undefined' || !SUPABASE_URL || !SUPABASE_ANON){ alert('config.js ausente ou incompleto.'); }
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
-const APP_VERSION='2026.11.19 · medvia-25';
+const APP_VERSION='2026.12.01 · medvia-26';
 try{ document.getElementById('verStamp').textContent='v'+APP_VERSION; }catch(_){}
 
 const $ = id => document.getElementById(id);
@@ -466,6 +472,9 @@ function isoLocal(d){ return `${d.getFullYear()}-${String(d.getMonth()+1).padSta
 function fmtData(iso){ return new Date(iso).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}); }
 function fmtDataDia(iso){ return new Date(iso).toLocaleDateString('pt-BR'); }
 function soDigitos(s){ return String(s||'').replace(/\D/g,''); }
+function fmtCpf(s){ const d=soDigitos(s); return d.length===11 ? d.replace(/(\d{3})(\d{3})(\d{3})(\d{2})/,'$1.$2.$3-$4') : (s||''); }
+function fmtCnpj(s){ const d=soDigitos(s); return d.length===14 ? d.replace(/(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})/,'$1.$2.$3/$4-$5') : (s||''); }
+function fmtPixChave(tipo,chave){ const t=String(tipo||'').toLowerCase(); if(t.indexOf('cpf')>-1) return fmtCpf(chave); if(t.indexOf('cnpj')>-1) return fmtCnpj(chave); return chave||''; }
 function mascaraCpf(el){ let v=soDigitos(el.value).slice(0,11);
   v=v.replace(/(\d{3})(\d)/,'$1.$2').replace(/(\d{3})(\d)/,'$1.$2').replace(/(\d{3})(\d{1,2})$/,'$1-$2'); el.value=v; }
 function primeiroDiaMes(){ const n=new Date(); return isoLocal(new Date(n.getFullYear(),n.getMonth(),1)); }
@@ -784,7 +793,7 @@ function irParaPendentes(){ showTab('cad'); setCadView('medicos'); $('cadBusca')
 /* ---------- médicos (para filtros) ---------- */
 function medById(id){ return medicos.find(m=>m.id===id); }
 async function carregarMedicos(){
-  const {data}=await sb.from('medicos').select('id,nome,crm,ativo,papel,cpf,pix_chave,status_contrato,is_master').order('nome');
+  const {data}=await sb.from('medicos').select('id,nome,crm,ativo,papel,cpf,pix_chave,pix_tipo,status_contrato,is_master').order('nome');
   medicos=data||[];
   ['fMedico','relMed'].forEach(id=>{ const sel=$(id); if(!sel) return;
     sel.innerHTML='<option value="">Todos</option>'+medicos.filter(m=>m.papel==='medico').map(m=>`<option value="${m.id}">${m.nome}</option>`).join('');
@@ -909,7 +918,7 @@ async function resetarAparelho(id){
 /* ---------- editar cadastro ---------- */
 let edId=null;
 function trocarFormaPgto(){ const v=document.querySelector('input[name="fpg"]:checked')?.value; $('boxPix').classList.toggle('hidden',v!=='pix'); $('boxTed').classList.toggle('hidden',v!=='ted'); }
-function trocarStatusContrato(){ $('edStatusOutro').style.display = ($('edStatusContrato').value==='Outro')?'':'none'; }
+function trocarStatusContrato(){}
 function fecharEdicao(){ $('editM').classList.add('hidden'); }
 async function editarMedico(id){
   $('edErro').classList.add('hidden');
@@ -920,13 +929,16 @@ async function editarMedico(id){
   $('edIni').value=data.iniciais||''; $('edCel').value=data.celular||''; $('edCpf').value=data.cpf||'';
   $('edEsp').value=data.especialidade||''; $('edEndereco').value=data.endereco||''; $('edEstCivil').value=data.estado_civil||'';
   $('edNasc').value=data.data_nascimento||''; $('edRqe').value=data.rqe||''; $('edRazao').value=data.razao_social||'';
-  const sc=data.status_contrato||'';
-  if(sc==='Enviado'||sc==='Assinado'){ $('edStatusContrato').value=sc; $('edStatusOutro').value=''; }
-  else if(sc){ $('edStatusContrato').value='Outro'; $('edStatusOutro').value=sc; }
-  else { $('edStatusContrato').value=''; $('edStatusOutro').value=''; }
-  trocarStatusContrato();
+  { const selSC=$('edStatusContrato'); [...selSC.querySelectorAll('option[data-antigo]')].forEach(o=>o.remove());
+    const sc=data.status_contrato||'';
+    if(sc && ![...selSC.options].some(o=>o.value===sc)){ const op=document.createElement('option'); op.value=sc; op.textContent=sc+' (antigo)'; op.dataset.antigo='1'; selSC.insertBefore(op, selSC.options[1]); }
+    selSC.value=sc; }
   const fp=data.forma_pgto||'pix'; document.querySelectorAll('input[name="fpg"]').forEach(r=>r.checked=(r.value===fp));
-  $('edPixTipo').value=data.pix_tipo||''; $('edPixChave').value=data.pix_chave||'';
+  { const selPT=$('edPixTipo'); [...selPT.querySelectorAll('option[data-antigo]')].forEach(o=>o.remove());
+    const pt=data.pix_tipo||''; const match=[...selPT.options].find(o=>o.value.toLowerCase()===pt.toLowerCase());
+    if(pt && !match){ const op=document.createElement('option'); op.value=pt; op.textContent=pt+' (antigo)'; op.dataset.antigo='1'; selPT.insertBefore(op, selPT.options[1]); selPT.value=pt; }
+    else selPT.value = match ? match.value : ''; }
+  $('edPixChave').value=data.pix_chave||'';
   $('edBanco').value=data.banco||''; $('edAgencia').value=data.agencia||''; $('edConta').value=data.conta||''; $('edCpfCnpj').value=data.cpf_cnpj||'';
   trocarFormaPgto();
   $('btnExcluir').classList.toggle('hidden', !(PODE_GERENCIAR && id!==EU.id && !data.is_master));
@@ -959,7 +971,7 @@ async function salvarEdicaoMedico(){
     celular:$('edCel').value.trim()||null, cpf:$('edCpf').value.trim()||null, especialidade:$('edEsp').value.trim()||null,
     endereco:$('edEndereco').value.trim()||null, estado_civil:$('edEstCivil').value.trim()||null,
     data_nascimento:$('edNasc').value||null, rqe:$('edRqe').value.trim()||null, razao_social:$('edRazao').value.trim()||null,
-    status_contrato: ($('edStatusContrato').value==='Outro' ? ($('edStatusOutro').value.trim()||null) : ($('edStatusContrato').value||null)),
+    status_contrato: ($('edStatusContrato').value||null),
     forma_pgto:fp, pix_tipo:$('edPixTipo').value.trim()||null, pix_chave:$('edPixChave').value.trim()||null,
     banco:$('edBanco').value.trim()||null, agencia:$('edAgencia').value.trim()||null, conta:$('edConta').value.trim()||null, cpf_cnpj:$('edCpfCnpj').value.trim()||null };
   const {error}=await sb.from('medicos').update(upd).eq('id',edId);
@@ -1421,16 +1433,16 @@ function mProdMedica(){
   return {custom:'prodmedica', titulo:'Produtividade médica', base:'Produtividade_medica', colsDef, blocos, totProc:blocos.reduce((s,b)=>s+b.nProc,0), totRep:blocos.reduce((s,b)=>s+b.tRep,0)};
 }
 function mFinanceiro(){
-  const cols=[{label:'Médico'},{label:'CRM'},{label:'CPF'},{label:'Chave PIX'},{label:'Proc. principal'},{label:'Proc. auxiliar'},{label:'Valor a pagar',money:1},{label:'Status do contrato'}];
+  const cols=[{label:'Médico'},{label:'CRM'},{label:'CPF'},{label:'Tipo PIX'},{label:'Chave PIX'},{label:'Proc. principal'},{label:'Proc. auxiliar'},{label:'Valor a pagar',money:1},{label:'Status do contrato'}];
   const agg={};
   participacoes(dadosRel()).forEach(p=>{ const m=medById(p.medId)||{}; const k=p.medId||p.nome;
-    agg[k]=agg[k]||{nome:p.nome,crm:p.crm||m.crm||'',cpf:m.cpf||'',pix:m.pix_chave||'',status:m.status_contrato||'',pp:0,pa:0,rep:0};
+    agg[k]=agg[k]||{nome:p.nome,crm:p.crm||m.crm||'',cpf:m.cpf||'',pix:m.pix_chave||'',pixTipo:m.pix_tipo||'',status:m.status_contrato||'',pp:0,pa:0,rep:0};
     if(p.isAux) agg[k].pa++; else agg[k].pp++; agg[k].rep+=p.rep; });
   const rows=Object.values(agg).sort((a,b)=>a.nome.localeCompare(b.nome)).map(v=>
-    ({'Médico':v.nome,'CRM':v.crm,'CPF':v.cpf,'Chave PIX':v.pix,'Proc. principal':v.pp,'Proc. auxiliar':v.pa,'Valor a pagar':+v.rep.toFixed(2),'Status do contrato':v.status||'—'}));
+    ({'Médico':v.nome,'CRM':v.crm,'CPF':fmtCpf(v.cpf),'Tipo PIX':v.pixTipo||'—','Chave PIX':fmtPixChave(v.pixTipo,v.pix),'Proc. principal':v.pp,'Proc. auxiliar':v.pa,'Valor a pagar':+v.rep.toFixed(2),'Status do contrato':v.status||'—'}));
   const tot=rows.reduce((s,r)=>{s.pp+=r['Proc. principal'];s.pa+=r['Proc. auxiliar'];s.v+=r['Valor a pagar'];return s;},{pp:0,pa:0,v:0});
-  rows.push({'Médico':'TOTAL GERAL','CRM':'','CPF':'','Chave PIX':'','Proc. principal':tot.pp,'Proc. auxiliar':tot.pa,'Valor a pagar':+tot.v.toFixed(2),'Status do contrato':''});
-  return {titulo:'Financeiro consolidado',base:'Financeiro_consolidado',cols,rows,resumo:{fat:false,rep:true},widths:[{wch:26},{wch:10},{wch:16},{wch:30},{wch:14},{wch:14},{wch:14},{wch:22}]};
+  rows.push({'Médico':'TOTAL GERAL','CRM':'','CPF':'','Tipo PIX':'','Chave PIX':'','Proc. principal':tot.pp,'Proc. auxiliar':tot.pa,'Valor a pagar':+tot.v.toFixed(2),'Status do contrato':''});
+  return {titulo:'Financeiro consolidado',base:'Financeiro_consolidado',cols,rows,resumo:{fat:false,rep:true},widths:[{wch:26},{wch:10},{wch:16},{wch:12},{wch:30},{wch:14},{wch:14},{wch:14},{wch:22}]};
 }
 
 /* participações: cada procedimento gera 1 linha para o médico principal
