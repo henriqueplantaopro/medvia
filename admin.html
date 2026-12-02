@@ -463,7 +463,7 @@
 <script>
 if(typeof SUPABASE_URL==='undefined' || !SUPABASE_URL || !SUPABASE_ANON){ alert('config.js ausente ou incompleto.'); }
 const sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON);
-const APP_VERSION='2026.12.01 · medvia-26';
+const APP_VERSION='2026.12.02 · medvia-27';
 try{ document.getElementById('verStamp').textContent='v'+APP_VERSION; }catch(_){}
 
 const $ = id => document.getElementById(id);
@@ -480,7 +480,7 @@ function mascaraCpf(el){ let v=soDigitos(el.value).slice(0,11);
 function primeiroDiaMes(){ const n=new Date(); return isoLocal(new Date(n.getFullYear(),n.getMonth(),1)); }
 function ultimoDiaMes(){ const n=new Date(); return isoLocal(new Date(n.getFullYear(),n.getMonth()+1,0)); }
 
-let EU=null, EH_OPERADOR=false, PODE_GERENCIAR=false;
+let EU=null, EH_OPERADOR=false, PODE_GERENCIAR=false, POD_EDITAR_MED=false;
 let medicos=[], procsCat=[], todos=[], cadDados=[], cadView='medicos', cadBusca='', cadPagina=0;
 let projetos=[], setores=[];
 const nomeSetor = id => { const s=setores.find(x=>x.id===id); if(!s) return '—'; const p=projetos.find(x=>x.id===s.projeto_id); return (p?p.nome:'?')+' · '+s.nome; };
@@ -507,6 +507,7 @@ async function iniciar(){
   }
   EU=me; EH_OPERADOR = (me.papel==='operador' && !me.is_master);
   PODE_GERENCIAR = (me.papel==='admin' || me.is_master);
+  POD_EDITAR_MED = PODE_GERENCIAR || (EH_OPERADOR && !!me.pode_editar_medicos);
   if(EH_OPERADOR) document.body.classList.add('operador');
   if(PODE_GERENCIAR || EH_OPERADOR) $('cardImport').style.display='';
   $('auth').classList.add('hidden'); $('app').classList.remove('hidden');
@@ -875,17 +876,21 @@ function renderCadastros(){
     const apar=`<span class="badge2 adm">${m.aparelho_id?'Aparelho':'Sem aparelho'}</span>`;
     let acts='';
     if(cadView==='medicos'){
-      acts=`<button class="sbtn" onclick="editarMedico('${m.id}')">Editar</button>
+      acts = POD_EDITAR_MED
+        ? `<button class="sbtn" onclick="editarMedico('${m.id}')">Editar</button>
         <button class="sbtn ${ativo?'warn':'go'}" onclick="toggleAtivo('${m.id}',${ativo?'false':'true'})">${ativo?'Bloquear':'Liberar'}</button>
         <button class="sbtn" onclick="resetarAparelho('${m.id}')">Resetar aparelho</button>
-        ${PODE_GERENCIAR?`<button class="sbtn" onclick="togglePapel('${m.id}','operador')">Tornar operador</button>`:''}`;
+        ${PODE_GERENCIAR?`<button class="sbtn" onclick="togglePapel('${m.id}','operador')">Tornar operador</button>`:''}`
+        : `<span class="sub" style="margin:0">Somente leitura</span>`;
     } else {
       const isAdmin=m.papel==='admin';
-      acts=`<button class="sbtn" onclick="editarMedico('${m.id}')">Editar</button>
+      const edit = POD_EDITAR_MED ? `<button class="sbtn" onclick="editarMedico('${m.id}')">Editar</button>
         <button class="sbtn ${ativo?'warn':'go'}" onclick="toggleAtivo('${m.id}',${ativo?'false':'true'})">${ativo?'Bloquear':'Liberar'}</button>
-        <button class="sbtn" onclick="resetarAparelho('${m.id}')">Resetar</button>
-        ${PODE_GERENCIAR&&!m.is_master?`<button class="sbtn ${isAdmin?'':'go'}" onclick="togglePapel('${m.id}','${isAdmin?'operador':'admin'}')">${isAdmin?'Tirar acesso total':'Acesso total'}</button>
-        <button class="sbtn warn" onclick="togglePapel('${m.id}','medico')">Remover acesso</button>`:''}`;
+        <button class="sbtn" onclick="resetarAparelho('${m.id}')">Resetar</button>` : '';
+      const manage = (PODE_GERENCIAR&&!m.is_master) ? `<button class="sbtn ${isAdmin?'':'go'}" onclick="togglePapel('${m.id}','${isAdmin?'operador':'admin'}')">${isAdmin?'Tirar acesso total':'Acesso total'}</button>
+        <button class="sbtn warn" onclick="togglePapel('${m.id}','medico')">Remover acesso</button>
+        ${!isAdmin?`<button class="sbtn ${m.pode_editar_medicos?'go':''}" onclick="togglePodeEditar('${m.id}',${m.pode_editar_medicos?'false':'true'})">${m.pode_editar_medicos?'✓ Edita cadastros':'Liberar edição de cadastros'}</button>`:''}` : '';
+      acts = (edit + manage) || `<span class="sub" style="margin:0">Somente leitura</span>`;
     }
     return `<div class="medrow">
       <div class="info"><div class="nm">${m.nome} ${statusBadge}${cadView==='medicos'?apar:''}</div>
@@ -897,6 +902,7 @@ function renderCadastros(){
 }
 function cadMudarPagina(d){ cadPagina+=d; if(cadPagina<0)cadPagina=0; renderCadastros(); }
 async function toggleAtivo(id,novo){
+  if(!POD_EDITAR_MED) return alert('Sem permissão.');
   const v=(novo===true||novo==='true'); const upd=v?{ativo:true,ja_liberado:true}:{ativo:false};
   const {error}=await sb.from('medicos').update(upd).eq('id',id); if(error) return alert('Erro: '+error.message);
   const m=cadDados.find(x=>x.id===id); if(m){ m.ativo=v; if(v)m.ja_liberado=true; }
@@ -909,7 +915,16 @@ async function togglePapel(id,novo){
   if(novo==='medico') setCadView('medicos'); else renderCadastros();
   carregarMedicos();
 }
+async function togglePodeEditar(id,novo){
+  if(!PODE_GERENCIAR) return alert('Sem permissão.');
+  const v=(novo===true||novo==='true');
+  const {error}=await sb.from('medicos').update({pode_editar_medicos:v}).eq('id',id);
+  if(error) return alert('Erro: '+error.message);
+  const m=cadDados.find(x=>x.id===id); if(m) m.pode_editar_medicos=v;
+  renderCadastros();
+}
 async function resetarAparelho(id){
+  if(!POD_EDITAR_MED) return alert('Sem permissão.');
   if(!confirm('Resetar o vínculo de aparelho deste cadastro?')) return;
   const {error}=await sb.rpc('resetar_aparelho',{p_id:id}); if(error) return alert('Erro: '+error.message);
   const m=cadDados.find(x=>x.id===id); if(m) m.aparelho_id=null; renderCadastros(); alert('Aparelho resetado.');
@@ -921,6 +936,7 @@ function trocarFormaPgto(){ const v=document.querySelector('input[name="fpg"]:ch
 function trocarStatusContrato(){}
 function fecharEdicao(){ $('editM').classList.add('hidden'); }
 async function editarMedico(id){
+  if(!POD_EDITAR_MED) return alert('Sem permissão.');
   $('edErro').classList.add('hidden');
   const {data,error}=await sb.from('medicos').select('*').eq('id',id).single();
   if(error||!data) return alert('Erro ao abrir.');
@@ -965,6 +981,7 @@ function renderEdSetores(selIds){
   box.innerHTML = html || '<div class="sub" style="margin:0">Nenhum setor disponível.</div>';
 }
 async function salvarEdicaoMedico(){
+  if(!POD_EDITAR_MED){ $('edErro').textContent='Sem permissão para editar cadastros.'; $('edErro').classList.remove('hidden'); return; }
   $('edErro').classList.add('hidden');
   const fp=document.querySelector('input[name="fpg"]:checked')?.value||'pix';
   const upd={ nome:$('edNome').value.trim(), crm:juntarCRM($('edUf').value,$('edCrm').value), iniciais:$('edIni').value.trim().toUpperCase(),
